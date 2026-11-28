@@ -70,12 +70,12 @@ final class ApplicationActions: ObservableObject {
             }
         }
         guard force ? app.forceTerminate() : app.terminate() else {
-            message = force ? "强制关闭请求未送达，请检查 \(load.name) 是否仍在运行。" : "退出请求未送达，请检查 \(load.name) 是否仍在运行。"
+            message = force ? "关闭请求未送达，请检查 \(load.name) 是否仍在运行。" : "退出请求未送达，请检查 \(load.name) 是否仍在运行。"
             return
         }
         pending[load.id] = Pending(application: app, name: load.name, requestedAt: Date(), force: force)
         pendingIDs.insert(load.id)
-        message = force ? "正在强制关闭 \(load.name)…" : "正在退出 \(load.name)… 若出现保存提示，请在应用中处理。"
+        message = force ? "正在关闭 \(load.name)…" : "正在退出 \(load.name)… 若出现保存提示，请在应用中处理。"
         checkPending()
         if !pending.isEmpty && timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -109,7 +109,7 @@ final class ApplicationActions: ObservableObject {
             } else if now.timeIntervalSince(request.requestedAt) >= (request.force ? 8 : 20) {
                 pending.removeValue(forKey: id)
                 pendingIDs.remove(id)
-                message = request.force ? "\(request.name) 仍在运行，强制关闭未完成；请从系统核对。" : "\(request.name) 仍在运行，请查看它的保存或退出提示。"
+                message = request.force ? "\(request.name) 仍在运行，关闭未完成；请从系统核对。" : "\(request.name) 仍在运行，请查看它的保存或退出提示。"
             }
         }
         if pending.isEmpty {

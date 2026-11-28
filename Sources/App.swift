@@ -1,13 +1,14 @@
 import AppKit
 import SwiftUI
+import QuartzCore
 import Combine
 
-private let canvas = Color(red: 0.97, green: 0.96, blue: 0.94)
-private let panel = Color.white
-private let line = Color(red: 0.87, green: 0.85, blue: 0.82)
-private let muted = Color(red: 0.40, green: 0.41, blue: 0.43)
-private let textColor = Color(red: 0.16, green: 0.17, blue: 0.19)
-private let accent = Color(red: 0.76, green: 0.29, blue: 0.06)
+private let canvas = Color(red: 0.94, green: 0.973, blue: 0.917)
+let panel = Color(red: 0.985, green: 0.995, blue: 0.974)
+let line = Color(red: 0.81, green: 0.89, blue: 0.78)
+let muted = Color(red: 0.28, green: 0.37, blue: 0.27)
+private let textColor = Color(red: 0.13, green: 0.23, blue: 0.13)
+let accent = Color(red: 0.19, green: 0.41, blue: 0.22)
 
 extension Metric {
     var icon: String {
@@ -20,7 +21,7 @@ extension Metric {
         guard let s else { return "—" }
         switch self {
         case .cpu: return percent(s.cpu)
-        case .memory: return s.pressure == 2 ? "很努力" : s.pressureLabel
+        case .memory: return s.pressureLabel
         case .disk: return rate(s.diskTotal)
         case .heat: return s.temperature == nil ? s.thermalLabel : degrees(s.temperature)
         }
@@ -53,16 +54,28 @@ private struct ProcessSelection: Identifiable {
     var id: String { group?.id ?? "all" }
 }
 
+private struct ApplicationCardsBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 final class Interface: ObservableObject {
+    @Published var dashboardOpenedAt: TimeInterval?
     @Published var page: Page = .live
     @Published var metric: Metric = .cpu
     @Published var marked: Date?
     @Published var chatIncident: Date?
     @Published var pinned = UserDefaults.standard.bool(forKey: "pinned")
+    @Published var orbStyle = UserDefaults.standard.string(forKey: "desktopOrbStyle")
+        .flatMap(OrbStyle.init(rawValue:)) ?? .droplet
+    @Published var showingSettings = false
     @Published var notice: String?
     @Published var chats = [Exchange]()
     var pinChanged: ((Bool) -> Void)?
     var collapse: (() -> Void)?
+    var changeOrbStyle: ((OrbStyle) -> Void)?
 
     func togglePin() {
         pinned.toggle()
@@ -110,6 +123,7 @@ struct PanelRoot: View {
     @ObservedObject var privacy: PrivacyMonitor
     @ObservedObject var ui: Interface
     @ObservedObject var updates: SoftwareUpdate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @FocusState private var typing: Bool
     @State private var confirmRemove = false
@@ -129,7 +143,7 @@ struct PanelRoot: View {
                     Label("脉搏 \(release.version.description) 可以更新", systemImage: "arrow.down.circle.fill")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
                     Spacer()
-                    Link("查看更新", destination: release.url).buttonStyle(OrangeButton())
+                    Link("查看更新", destination: release.url).buttonStyle(PrimaryButton())
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(accent.opacity(0.07))
@@ -156,6 +170,45 @@ struct PanelRoot: View {
         .sheet(item: $processSelection) { selection in
             ProcessInspector(monitor: monitor, privacy: privacy, selection: selection)
         }
+        .sheet(isPresented: $ui.showingSettings) { settings }
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("设置").font(.system(size: 20, weight: .semibold))
+                Spacer()
+                Button("完成") { ui.showingSettings = false }.buttonStyle(QuietButton())
+                    .keyboardShortcut(.defaultAction)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                Text("缩小后显示").font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 5) {
+                    orbStyleOption(.droplet, icon: "drop.fill")
+                    orbStyleOption(.water, icon: "circle.circle")
+                }
+                .padding(3).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                Text(ui.orbStyle == .droplet ? "平稳时约半满。负载越重，水位越高。" : "在球的四周显示 CPU、内存、温度和磁盘读数。")
+                    .font(.system(size: 11)).foregroundStyle(muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(13).block()
+        }
+        .padding(20).frame(width: 380).background(canvas).foregroundStyle(textColor)
+    }
+
+    private func orbStyleOption(_ style: OrbStyle, icon: String) -> some View {
+        let selected = ui.orbStyle == style
+        return Button { ui.changeOrbStyle?(style) } label: {
+            Label(style.name, systemImage: icon)
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity).padding(.vertical, 7)
+                .foregroundStyle(selected ? Color.white : accent)
+                .background(selected ? accent : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var header: some View {
@@ -183,6 +236,16 @@ struct PanelRoot: View {
             .buttonStyle(.plain)
             .help(ui.pinned ? "取消置顶" : "窗口置顶")
             .accessibilityLabel(ui.pinned ? "取消置顶" : "窗口置顶")
+            Button { ui.showingSettings = true } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 31, height: 31)
+                    .foregroundStyle(accent)
+                    .background(panel, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .help("设置")
+            .accessibilityLabel("设置")
             Button { ui.collapse?() } label: {
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
                     .font(.system(size: 12, weight: .semibold))
@@ -191,8 +254,8 @@ struct PanelRoot: View {
                     .background(panel, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
-            .help("收成小球")
-            .accessibilityLabel("收成小球")
+            .help("缩回桌面")
+            .accessibilityLabel("缩回桌面")
         }.padding(.horizontal, 19).padding(.top, 14).padding(.bottom, 17)
     }
 
@@ -224,10 +287,12 @@ struct PanelRoot: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     ForEach(Metric.allCases) { metric in
+                        let value = metric == .memory ? Diagnosis.liveMemoryLabel(monitor.samples) : metric.value(latest)
                         Button { ui.metric = metric } label: {
-                            MetricCard(metric: metric, sample: latest, selected: ui.metric == metric)
+                            MetricCard(metric: metric, sample: latest, value: value, selected: ui.metric == metric)
                         }.buttonStyle(.plain)
-                        .accessibilityLabel("\(metric.title)：\(metric.value(latest))，\(metric.sub(latest))")
+                        .accessibilityLabel("\(metric.title)：\(value)，\(metric.sub(latest))")
+                        .help(metric == .memory ? "macOS 原始内存压力：\(latest?.pressureLabel ?? "—")" : metric.sub(latest))
                     }
                 }
                 trend(Array(monitor.samples.suffix(41)), title: "最近 2 分钟")
@@ -255,7 +320,8 @@ struct PanelRoot: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("看占用，直接处理").font(.system(size: 22, weight: .semibold))
                     if let latest, fresh {
-                        Text("内存\(Metric.memory.value(latest)) · 交换 \(rate(latest.swapTotal)) · 热压力\(latest.thermalLabel)")
+                        let memory = Diagnosis.memoryAlert(monitor.samples) ? "内存很努力 · " : ""
+                        Text(memory + "交换 \(rate(latest.swapTotal)) · 热压力\(latest.thermalLabel)")
                             .font(.system(size: 11)).foregroundStyle(muted)
                     } else { Text("正在刷新当前应用…").font(.system(size: 11)).foregroundStyle(muted) }
                     HStack(spacing: 8) {
@@ -279,7 +345,7 @@ struct PanelRoot: View {
                             .buttonStyle(.plain).padding(.horizontal, 4)
                     }
                 }.padding(.horizontal, 3)
-                Text("强制关闭立即执行，未保存内容可能丢失。")
+                Text("关闭会立即结束应用，未保存内容可能丢失。")
                     .font(.system(size: 10)).foregroundStyle(muted).padding(.horizontal, 3)
                 if !apps.isEmpty {
                     ApplicationList(applications: apps, paths: monitor.applicationPaths, advice: advice,
@@ -289,6 +355,7 @@ struct PanelRoot: View {
                                     quit: { applicationActions.quit($0, path: monitor.applicationPaths[$0.id], fresh: isApplicationSampleFresh) },
                                     forceQuit: { applicationActions.forceQuit($0, path: monitor.applicationPaths[$0.id], fresh: isApplicationSampleFresh) })
                         .id(applicationMetric)
+                        .anchorPreference(key: ApplicationCardsBounds.self, value: .bounds) { $0 }
                 } else {
                     Text(fresh ? "暂无可读取的应用；可查看全部进程。" : "正在读取应用占用…")
                         .font(.system(size: 12)).foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .leading)
@@ -301,6 +368,21 @@ struct PanelRoot: View {
                 }
             }.padding(17)
         }
+        .overlayPreferenceValue(ApplicationCardsBounds.self) { anchor in
+            if !reduceMotion, let anchor {
+                GeometryReader { geometry in
+                    let viewport = CGRect(origin: .zero, size: geometry.size)
+                    let visibleCards = geometry[anchor].intersection(viewport)
+                    if !visibleCards.isEmpty {
+                        WaterRippleOverlay(openedAt: ui.dashboardOpenedAt)
+                            .frame(width: visibleCards.width, height: visibleCards.height)
+                            .position(x: visibleCards.midX, y: visibleCards.midY)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
     }
 
     private var isApplicationSampleFresh: Bool {
@@ -308,7 +390,8 @@ struct PanelRoot: View {
     }
 
     private var currentFinding: some View {
-        let finding = Diagnosis.findings(monitor.samples).first
+        let memoryAlert = Diagnosis.memoryAlert(monitor.samples)
+        let finding = Diagnosis.findings(monitor.samples).first { $0.metric != .memory || memoryAlert }
         let warming = (monitor.samples.count < 3)
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -532,7 +615,7 @@ struct PanelRoot: View {
                     VStack(alignment: .leading, spacing: 11) {
                         Image(systemName: "clock.badge.exclamationmark").font(.system(size: 27, weight: .light)).foregroundStyle(accent)
                         Text("还没有标记过卡顿").font(.system(size: 19, weight: .semibold))
-                        Text("刚卡完就点「刚刚卡了」。小窗会保存之前最多 5 分钟的采样，方便回看发热、CPU 与交换内存的变化。")
+                        Text("遇到卡顿时点「记录卡顿」，保存点击前最多 5 分钟的采样，方便回看 CPU、温度、磁盘和内存的变化。")
                             .font(.system(size: 13)).foregroundStyle(muted).lineSpacing(4)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(19).block()
                 }
@@ -618,16 +701,17 @@ struct PanelRoot: View {
 
     private var footer: some View {
         HStack {
-            Text(ui.notice ?? "每 3 秒采样 · 标记前最多 5 分钟")
+            Text(ui.notice ?? "保存点击前最多 5 分钟的采样")
                 .font(.system(size: 10)).foregroundStyle(muted).lineLimit(1)
             Spacer()
             Button { ui.mark(monitor) } label: {
-                Label("刚刚卡了", systemImage: "flag.fill")
+                Label("记录卡顿", systemImage: "flag.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(canvas)
                     .padding(.vertical, 8).padding(.horizontal, 13)
                     .background(accent, in: RoundedRectangle(cornerRadius: 8))
             }.buttonStyle(.plain)
+                .help("保存点击前最多 5 分钟的采样，并打开卡顿记录")
                 .disabled(monitor.samples.isEmpty)
         }
         .padding(.horizontal, 17).padding(.vertical, 11)
@@ -823,7 +907,7 @@ struct QuietButton: ButtonStyle {
     }
 }
 
-struct OrangeButton: ButtonStyle {
+struct PrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -839,11 +923,12 @@ struct OrangeButton: ButtonStyle {
 struct MetricCard: View {
     var metric: Metric
     var sample: Sample?
+    var value: String
     var selected: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Label(metric.title, systemImage: metric.icon).font(.system(size: 11, weight: .medium)).foregroundStyle(metric.tint)
-            Text(metric.value(sample)).font(.system(size: 19, weight: .semibold, design: .rounded))
+            Text(value).font(.system(size: 19, weight: .semibold, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.62).monospacedDigit()
             Text(metric.sub(sample)).font(.system(size: 9)).foregroundStyle(muted)
                 .lineLimit(1).minimumScaleFactor(0.68)
@@ -931,6 +1016,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: NSStatusItem!
     private var dashboardItem: NSMenuItem!
     private var visibilityItem: NSMenuItem!
+    private var orbStyleItem: NSMenuItem!
+    private var orbStyle: OrbStyle { ui.orbStyle }
     private var surface: Surface = .compact
     private var menuObservation: AnyCancellable?
     private var updateObservation: AnyCancellable?
@@ -975,15 +1062,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.level = ui.pinned ? .floating : .normal
         ui.pinChanged = { [weak self] pinned in self?.window.level = pinned ? .floating : .normal }
         ui.collapse = { [weak self] in self?.showOrb() }
+        ui.changeOrbStyle = { [weak self] style in self?.applyOrbStyle(style) }
         if !window.setFrameUsingName("MacPulsePanel") { window.center() }
         window.setFrameAutosaveName("MacPulsePanel")
     }
 
     private func setUpOrb() {
-        let side = OrbView.side
+        let side = orbStyle.side
         orb = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: side, height: side),
                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        orb.title = "Mac 脉搏 · 小球"
         orb.backgroundColor = .clear
         orb.isOpaque = false
         orb.hasShadow = false
@@ -993,17 +1080,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         orb.level = .floating
         orb.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         orb.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: OrbView(monitor: monitor, motion: orbMotion) { [weak self] in
-            self?.showDashboard()
-        })
-        host.sizingOptions = []
-        orb.contentView = host
+        setOrbContent()
         orb.openDashboard = { [weak self] in self?.showDashboard() }
         orb.didMoveOrb = { point in
             UserDefaults.standard.set(NSStringFromPoint(point), forKey: "orbOrigin")
         }
         let saved = UserDefaults.standard.string(forKey: "orbOrigin").map(NSPointFromString)
         orb.restorePlacement(saved)
+    }
+
+    private func setOrbContent() {
+        let host: NSView
+        let open: () -> Void = { [weak self] in self?.showDashboard() }
+        if orbStyle == .droplet {
+            let droplet = NSHostingView(rootView: DropletView(monitor: monitor, motion: orbMotion, open: open))
+            droplet.sizingOptions = []
+            host = droplet
+        } else {
+            let water = NSHostingView(rootView: OrbView(monitor: monitor, motion: orbMotion, open: open))
+            water.sizingOptions = []
+            host = water
+        }
+        orb.title = "Mac 脉搏 · " + orbStyle.name
+        orb.contentView = host
+    }
+
+    @objc private func toggleOrbStyle() {
+        applyOrbStyle(orbStyle == .droplet ? .water : .droplet)
+        showOrb()
+    }
+
+    private func applyOrbStyle(_ style: OrbStyle) {
+        guard style != orbStyle else { return }
+        let center = NSPoint(x: orb.frame.midX, y: orb.frame.midY)
+        ui.orbStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: "desktopOrbStyle")
+        let side = style.side
+        let origin = NSPoint(x: center.x - side / 2, y: center.y - side / 2)
+        orbMotion.active = false
+        orb.setFrame(NSRect(origin: origin, size: NSSize(width: side, height: side)), display: false)
+        setOrbContent()
+        orb.restorePlacement(origin)
+        orb.didMoveOrb?(orb.frame.origin)
+        orbMotion.active = surface == .compact
+        updateMenu()
     }
 
     private func setUpMenu() {
@@ -1019,8 +1139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return item
         }
         dashboardItem = add("展开看板", #selector(toggleDashboard))
-        visibilityItem = add("隐藏小球", #selector(toggleVisibility))
-        add("刚刚卡了", #selector(markNow))
+        visibilityItem = add("隐藏桌面图标", #selector(toggleVisibility))
+        orbStyleItem = add("切换桌面样式", #selector(toggleOrbStyle))
+        add("设置…", #selector(showSettings), ",")
+        add("记录卡顿", #selector(markNow))
         add("摄像头与麦克风", #selector(showPrivacy))
         add("看板置顶 / 取消置顶", #selector(togglePin))
         menu.addItem(.separator())
@@ -1032,7 +1154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.menu = menu
         menuObservation = monitor.$samples.sink { [weak self] samples in
             guard let self else { return }
-            self.refreshStatus(samples.last, update: self.updates.state)
+            self.refreshStatus(samples, update: self.updates.state)
         }
         updateObservation = updates.$state.sink { [weak self] state in
             guard let self else { return }
@@ -1048,11 +1170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .current: checkItem.title = "已是最新版 · 再检查"
             case .unavailable: checkItem.title = "检查未完成 · 重试"
             }
-            self.refreshStatus(self.monitor.samples.last, update: state)
+            self.refreshStatus(self.monitor.samples, update: state)
         }
     }
 
-    private func refreshStatus(_ current: Sample?, update: SoftwareUpdate.State) {
+    private func refreshStatus(_ samples: [Sample], update: SoftwareUpdate.State) {
+        let current = samples.last
         guard let button = status.button else { return }
         let temperature = current.map { sample in
             sample.temperature.map { degrees($0) } ?? "热压 " + sample.thermalLabel
@@ -1061,7 +1184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let release = update.release {
             button.toolTip = "Mac 脉搏 \(release.version) 可更新"
         } else if let current {
-            button.toolTip = "Mac 脉搏 · CPU \(percent(current.cpu)) · 内存：\(Metric.memory.value(current)) · 热压力\(current.thermalLabel)"
+            button.toolTip = "Mac 脉搏 · CPU \(percent(current.cpu)) · 内存：\(Diagnosis.liveMemoryLabel(samples)) · 热压力\(current.thermalLabel)"
         }
     }
 
@@ -1102,6 +1225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showOrb()
         } else {
             surface = .hidden
+            ui.dashboardOpenedAt = nil
             orbMotion.active = false
             window.orderOut(nil)
             orb.orderOut(nil)
@@ -1111,6 +1235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func markNow() { ui.mark(monitor); showDashboard() }
     @objc private func showPrivacy() { ui.page = .privacy; showDashboard() }
+    @objc private func showSettings() { showDashboard(); ui.showingSettings = true }
     @objc private func togglePin() { ui.togglePin() }
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -1118,6 +1243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showOrb() {
         surface = .compact
+        ui.dashboardOpenedAt = nil
+        ui.showingSettings = false
         orbMotion.active = true
         window.orderOut(nil)
         orb.orderFrontRegardless()
@@ -1125,7 +1252,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showDashboard() {
-        if surface != .expanded, let visible = (orb.screen ?? NSScreen.main)?.visibleFrame {
+        let opening = surface != .expanded
+        if opening, let visible = (orb.screen ?? NSScreen.main)?.visibleFrame {
             let size = window.frame.size
             let x = orb.frame.midX < visible.midX ? orb.frame.minX : orb.frame.maxX - size.width
             let origin = NSPoint(x: x, y: orb.frame.midY - size.height / 2)
@@ -1137,15 +1265,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if opening { ui.dashboardOpenedAt = CACurrentMediaTime() }
         updateMenu()
     }
 
     private func updateMenu() {
-        dashboardItem.title = surface == .expanded ? "收成小球" : "展开看板"
+        dashboardItem.title = surface == .expanded ? "缩回" + orbStyle.name : "展开看板"
+        orbStyleItem.title = orbStyle == .droplet ? "切换到流水小球" : "切换到小水滴"
         switch surface {
-        case .compact: visibilityItem.title = "隐藏小球"
+        case .compact: visibilityItem.title = "隐藏" + orbStyle.name
         case .expanded: visibilityItem.title = "隐藏看板"
-        case .hidden: visibilityItem.title = "显示小球"
+        case .hidden: visibilityItem.title = "显示" + orbStyle.name
         }
     }
 }

@@ -37,7 +37,11 @@ import Foundation
         let missing = [make(0, cpu: nil, pressure: nil, temperature: nil)]
         precondition(Diagnosis.ask("内存是不是原因", samples: missing, label: "实时").contains("压力不可用"))
         precondition(Diagnosis.currentPressure(healthy).isEmpty)
-        precondition(Diagnosis.currentPressure([make(0, pressure: 2)]) == [.memory])
+        precondition(Diagnosis.currentPressure([make(0, pressure: 2)]).isEmpty)
+        precondition(Diagnosis.liveMemoryLabel([make(0, pressure: 2)]) == "平稳")
+        precondition(Diagnosis.currentPressure([make(0, pressure: 4)]) == [.memory])
+        let mildMemory = (0...12).map { make(Double($0 * 3), pressure: 2, swap: 2 * miB) }
+        precondition(!Diagnosis.memoryAlert(mildMemory))
         precondition(Diagnosis.currentPressure([make(0, thermal: 2)]) == [.heat])
         precondition(Diagnosis.currentPressure([make(0, thermal: 1, temperature: 90)]).isEmpty)
         precondition(Diagnosis.currentPressure([make(0, cpu: 91), make(3, cpu: 95)]) == [.cpu])
@@ -46,7 +50,23 @@ import Foundation
         precondition(Diagnosis.currentPressure(ioOnly).isEmpty)
         let slowDisk = [make(0, ops: 90, ms: 12), make(3, ops: 90, ms: 12)]
         precondition(Diagnosis.currentPressure(slowDisk) == [.disk])
-        precondition(Diagnosis.currentPressure([make(0, swap: 30 * miB), make(3, swap: 30 * miB)]) == [.memory])
+        let sustainedSwap = (0...10).map { make(Double($0 * 3), swap: 30 * miB) }
+        precondition(Diagnosis.dropletLevel([]) == 0.5)
+        precondition(Diagnosis.dropletLevel(mildMemory) == 0.5)
+        precondition(Diagnosis.dropletLevel(ioOnly) == 0.5)
+        precondition(Diagnosis.dropletLevel(gapped) == 0.5)
+        let cpuLevel = Diagnosis.dropletLevel([make(0, cpu: 91), make(3, cpu: 95)])
+        precondition(cpuLevel > 0.5 && cpuLevel < 0.9)
+        precondition(Diagnosis.dropletLevel(slowDisk) >= 0.9)
+        precondition(Diagnosis.dropletLevel(sustainedSwap) >= 0.9)
+        precondition(Diagnosis.dropletLevel([make(0, pressure: 4)]) >= 0.9)
+        var lowSpace = make(0)
+        lowSpace.free = 2 * giB
+        precondition(Diagnosis.dropletLevel([lowSpace]) >= 0.9)
+        precondition(!Diagnosis.memoryAlert(Array(sustainedSwap.dropLast())))
+        precondition(Diagnosis.currentPressure(sustainedSwap) == [.memory])
+        precondition(!Diagnosis.memoryAlert(sustainedSwap + [make(33, pressure: 2)]))
+        precondition(!Diagnosis.memoryAlert(Array(sustainedSwap.prefix(4)) + Array(sustainedSwap.suffix(4))))
         let compiler = ProcessReading(pid: 211, name: "swift-frontend", application: "ChatGPT",
                                       cpu: 95, memory: 150 * miB, read: 0, write: 0)
         var peak = make(3, cpu: 95)

@@ -64,6 +64,10 @@ private final class StopReleaseRedirect: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 final class SoftwareUpdate: ObservableObject {
+    static let automaticInterval: TimeInterval = 3 * 24 * 60 * 60
+    private static let lastCheckKey = "softwareUpdate.lastAttempt"
+    private static let lastReleaseKey = "softwareUpdate.lastRelease"
+
     enum State: Equatable {
         case ready, checking, current, available(SoftwareRelease), unavailable
 
@@ -75,28 +79,51 @@ final class SoftwareUpdate: ObservableObject {
 
     @Published private(set) var state: State = .ready
     private var timer: Timer?
+    private var automatic = false
     private var checkTask: Task<Void, Never>?
     private let installed: ReleaseVersion?
     private let fetch: () async throws -> SoftwareRelease
+    private let defaults: UserDefaults
 
     init(installed: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+         defaults: UserDefaults = .standard,
          fetch: @escaping () async throws -> SoftwareRelease = SoftwareRelease.latest) {
         self.installed = installed.flatMap(ReleaseVersion.init)
+        self.defaults = defaults
         self.fetch = fetch
+        if let installed = self.installed, let cached = defaults.string(forKey: Self.lastReleaseKey),
+           let url = URL(string: cached), let release = SoftwareRelease(url: url) {
+            state = installed < release.version ? .available(release) : .current
+        }
     }
 
     func start() {
-        guard timer == nil else { return }
-        check()
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.check() }
+        guard !automatic else { return }
+        automatic = true
+        checkIfDue()
+    }
+
+    private func checkIfDue() {
+        let elapsed = (defaults.object(forKey: Self.lastCheckKey) as? Date).map { Date().timeIntervalSince($0) }
+        if let elapsed, elapsed >= 0, elapsed < Self.automaticInterval {
+            schedule(after: Self.automaticInterval - elapsed)
+        } else {
+            check()
         }
-        timer?.tolerance = 10 * 60
+    }
+
+    private func schedule(after delay: TimeInterval) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.checkIfDue() }
+        }
     }
 
     func check() {
         guard checkTask == nil else { return }
         guard let installed else { state = .unavailable; return }
+        defaults.set(Date(), forKey: Self.lastCheckKey)
+        if automatic { schedule(after: Self.automaticInterval) }
         let previous = state
         if previous.release == nil { state = .checking }
         checkTask = Task { [weak self, fetch] in
@@ -104,6 +131,7 @@ final class SoftwareUpdate: ObservableObject {
             do {
                 let release = try await fetch()
                 next = installed < release.version ? .available(release) : .current
+                self?.defaults.set(release.url.absoluteString, forKey: Self.lastReleaseKey)
             } catch {
                 next = previous.release == nil ? .unavailable : previous
             }

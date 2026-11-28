@@ -28,10 +28,41 @@ enum Diagnosis {
         }
         var metrics = [Metric]()
         if continuing(highCPU) { metrics.append(.cpu) }
-        if (latest.pressure ?? 0) >= 2 || continuing(activeSwap) { metrics.append(.memory) }
+        if memoryAlert(samples) { metrics.append(.memory) }
         if latest.thermal == 2 || latest.thermal == 3 { metrics.append(.heat) }
         if continuing(slowDisk) { metrics.append(.disk) }
         return metrics
+    }
+
+    static func memoryAlert(_ samples: [Sample]) -> Bool {
+        guard let latest = samples.last else { return false }
+        if (latest.pressure ?? 0) >= 4 { return true }
+        guard activeSwap(latest) else { return false }
+        var newer = latest
+        for earlier in samples.dropLast().reversed() {
+            guard adjacent(earlier, newer), activeSwap(earlier) else { break }
+            if latest.id.timeIntervalSince(earlier.id) >= 30 { return true }
+            newer = earlier
+        }
+        return false
+    }
+
+    static func liveMemoryLabel(_ samples: [Sample]) -> String {
+        if memoryAlert(samples) { return "很努力" }
+        return samples.last?.pressure == nil ? "—" : "平稳"
+    }
+
+    static func dropletLevel(_ samples: [Sample]) -> CGFloat {
+        guard let latest = samples.last else { return 0.5 }
+        let pressure = currentPressure(samples)
+        let lowSpace = if let free = latest.free, let capacity = latest.capacity {
+            free < 5 * giB && free < capacity * 0.03
+        } else { false }
+        if pressure.contains(.disk) || pressure.contains(.memory) || pressure.count > 1 || lowSpace {
+            return 0.94
+        }
+        if !pressure.isEmpty { return 0.80 }
+        return 0.50
     }
 
     static func findings(_ samples: [Sample]) -> [Finding] {
@@ -171,7 +202,7 @@ enum Diagnosis {
     }
 
     static func ask(_ input: String, samples: [Sample], label: String) -> String {
-        guard let last = samples.last else { return "刚开始采样，请等几秒再问。卡顿发生时也可以点「刚刚卡了」。" }
+        guard let last = samples.last else { return "刚开始采样，请等几秒再问。卡顿发生时也可以点「记录卡顿」。" }
         let q = input.lowercased()
         func contains(_ words: [String]) -> Bool { words.contains { q.contains($0) } }
         let findings = findings(samples)
@@ -216,7 +247,7 @@ enum Diagnosis {
             let note = findings.prefix(2).map { $0.title }.joined(separator: "、")
             let processes = contains(["进程", "哪个任务", "哪些任务", "谁在"]) ? processNotes(.cpu, in: samples) : nil
             return "\(header)\n\n当前这段数据还不能确定卡顿原因。\(brief)" + (note.isEmpty ? "" : "录到：\(note)。") +
-                (processes.map { "\n\n" + $0 } ?? "") + "\n\n下次刚卡完时点「刚刚卡了」。如果只有某个应用卡，先对照该应用的 CPU、内存或磁盘榜。"
+                (processes.map { "\n\n" + $0 } ?? "") + "\n\n下次刚卡完时点「记录卡顿」。如果只有某个应用卡，先对照该应用的 CPU、内存或磁盘榜。"
         }
         return "我可以按采样回答 CPU、内存、磁盘和发热问题。试试「刚才卡顿是为什么」「谁占内存最多」「发热拖慢了吗」。"
     }

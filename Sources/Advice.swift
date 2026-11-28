@@ -158,7 +158,7 @@ enum Advice {
     }
     static func text(_ samples: [Sample], focus: Metric? = nil) -> String {
         let items = suggestions(samples, focus: focus)
-        guard !items.isEmpty else { return "目前没有足够的应用占用证据生成具体调整建议。卡顿时点「刚刚卡了」保留当时数据。" }
+        guard !items.isEmpty else { return "目前没有足够的应用占用证据生成具体调整建议。卡顿时点「记录卡顿」保留当时数据。" }
         return items.enumerated().map { index, item in
             "\(index + 1). \(item.application.name)｜\(item.title)\n\(item.evidence)\n\(item.action)\n\(item.expected)"
         }.joined(separator: "\n\n")

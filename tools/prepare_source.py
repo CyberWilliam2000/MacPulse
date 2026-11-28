@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parent.parent
 version = re.search(r'CFBundleShortVersionString</key><string>([^<]+)', (root / 'build.sh').read_text())[1]
 allowed = ['README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', '.gitignore', 'build.sh', 'test.sh', 'package.sh',
            'tools/Icon.swift', 'tools/prepare_source.py']
-for folder, suffixes in [('Sources', {'.swift', '.c', '.h'}), ('Tests', {'.swift', '.c'})]:
+for folder, suffixes in [('Sources', {'.swift', '.c', '.h', '.metal'}), ('Tests', {'.swift', '.c'})]:
     allowed.extend(str(p.relative_to(root)) for p in sorted((root / folder).iterdir()) if p.is_file() and p.suffix in suffixes)
 base = root / '.build' / 'public-source'
 output = base / 'MacPulse'
